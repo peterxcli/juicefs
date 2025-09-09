@@ -1,4 +1,4 @@
-#/bin/bash -e 
+#!/bin/bash -e
 get_fio_job_options(){
     fio_job_name=$1
     case "$fio_job_name" in
@@ -66,39 +66,69 @@ parse_bandwidth(){
           
 fio_test()
 {
-    meta_url=$1
+    target=$1
     fio_job_name=$2
+    label=$3
     echo "Fio Benchmark"
     fio_job_options=$(get_fio_job_options $fio_job_name)
     echo fio_job_options is $fio_job_options
     name=$(echo $fio_job_options | awk -F: '{print $1}' | xargs)
     fio_arg=$(echo $fio_job_options | awk -F: '{print $2}' | xargs)
     mount_arg=$(echo $fio_job_options | awk -F: '{print $3}' | xargs)
-    ./juicefs format --trash-days 0 --storage minio --bucket http://localhost:9000/fio --access-key minioadmin --secret-key minioadmin $meta_url fio
-    ./juicefs mount -d $meta_url /tmp/jfs --no-usage-report $mount_arg
+
+    test_dir=""
+    mode=""
+    if [ -d "$target" ]; then
+        mode="dir"
+        test_dir="$target"
+        echo "Running in directory mode: $test_dir"
+    else
+        mode="juicefs"
+        meta_url="$target"
+        echo "Running in JuiceFS mode with meta: $meta_url"
+        ./juicefs format --trash-days 0 --storage minio --bucket http://localhost:9000/fio --access-key minioadmin --secret-key minioadmin $meta_url fio
+        ./juicefs mount -d $meta_url /tmp/jfs --no-usage-report $mount_arg
+        test_dir="/tmp/jfs"
+    fi
+
     if [[ "$name" =~ ^big-file-rand-read.* ]]; then
         block_size=$(echo $name | awk -F- '{print $NF}' | xargs)
         echo block_size is $block_size
-        fio --name=big-file-rand-read-preload --directory=/tmp/jfs --rw=randread --refill_buffers --size=1G --filename=randread.bin --bs=$block_size --pre_read=1
+        fio --name=big-file-rand-read-preload --directory=$test_dir --rw=randread --refill_buffers --size=1G --filename=randread.bin --bs=$block_size --pre_read=1
         sudo sync 
         sudo bash -c  "echo 3 > /proc/sys/vm/drop_caches"
     fi
     echo "start fio"
-    fio --name=$name --directory=/tmp/jfs $fio_arg | tee "fio.log"
+    fio --name=$name --directory=$test_dir $fio_arg | tee "fio.log"
     echo "finish fio"
-    ./juicefs umount -f /tmp/jfs
-    uuid=$(./juicefs status $meta_url | grep UUID | cut -d '"' -f 4)
-    if [ -n "$uuid" ]; then
-        sudo ./juicefs destroy --yes $meta_url $uuid
+
+    if [ "$mode" = "juicefs" ]; then
+        ./juicefs umount -f /tmp/jfs
+        uuid=$(./juicefs status $meta_url | grep UUID | cut -d '"' -f 4)
+        if [ -n "$uuid" ]; then
+            sudo ./juicefs destroy --yes $meta_url $uuid
+        fi
     fi
 }
-meta_url=$1
+target=$1
 name=$2
-fio_test $meta_url $name
+label=$3
+fio_test $target $name $label
 bandwidth=$(parse_bandwidth)
 echo bandwidth is $bandwidth
 [[ -z "$bandwidth" ]] && echo "bandwidth is empty" && exit 1
-meta=$(echo $meta_url | awk -F: '{print $1}')
+if [ -d "$target" ]; then
+    if [ -n "$label" ]; then
+        meta="$label"
+    else
+        case "$target" in
+            *jfs*) meta="juicefs" ;;
+            *) meta="host" ;;
+        esac
+    fi
+else
+    meta=$(echo $target | awk -F: '{print $1}')
+fi
 echo meta is $meta
 [[ -z "$meta" ]] && echo "meta is empty" && exit 1
 .github/scripts/save_benchmark.sh --name $name --result $bandwidth --meta $meta --storage minio
