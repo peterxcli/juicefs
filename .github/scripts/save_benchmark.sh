@@ -44,7 +44,7 @@ save_benchmark(){
     [[ -z $meta ]] && echo "meta is required" && exit 1
     [[ -z $storage ]] && storage='unknown'
 
-    version=$(./juicefs -V | cut -b 17- | sed 's/:/-/g')
+    version=$(./juicefs -V | cut -b 17- | sed 's/:/-/g' || juicefs -V | cut -b 17- | sed 's/:/-/g')
     created_date=$(date +"%Y-%m-%d")
     cat <<EOF > result.json
     {
